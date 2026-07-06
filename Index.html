@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Kayzz Vision AI - ESP Object Detector</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+        body { background: #050508; color: #fff; font-family: Arial, sans-serif; overflow: hidden; display: flex; flex-direction: column; justify-content: center; align-items: center; height: 100vh; }
+        
+        #appContainer { position: relative; width: 100vw; height: 100vh; max-width: 480px; max-height: 853px; overflow: hidden; background: #000; border: 2px solid #00ffcc; box-shadow: 0 0 20px rgba(0, 255, 204, 0.3); }
+        
+        video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+
+        .hud-overlay { position: absolute; top: 15px; left: 15px; right: 15px; z-index: 3; display: flex; justify-content: space-between; pointer-events: none; }
+        .hud-box { background: rgba(0, 0, 0, 0.65); border: 1px solid #00ffcc; padding: 8px 12px; border-radius: 6px; font-size: 11px; font-family: monospace; text-shadow: 0 0 5px #00ffcc; }
+        
+        #loadingLayer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(5, 5, 8, 0.9); z-index: 10; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 20px; }
+        .spinner { width: 50px; height: 50px; border: 5px solid #111827; border-top: 5px solid #00ffcc; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+</head>
+<body>
+
+<div id="appContainer">
+    <video id="webcam" autoplay playsinline muted></video>
+    <canvas id="espCanvas"></canvas>
+
+    <div class="hud-overlay">
+        <div class="hud-box" style="color: #00ffcc;">SYSTEM: ACTIVE<br>SCANNING MODE: ESP</div>
+        <div class="hud-box" id="fpsCounter" style="color: #ff0055;">FPS: --</div>
+    </div>
+
+    <div id="loadingLayer">
+        <div class="spinner"></div>
+        <h3 style="color: #00ffcc; margin-bottom: 8px; letter-spacing: 1px;">MENGUNDUH EMULATOR AI...</h3>
+        <p style="color: #94a3b8; font-size: 12px; max-width: 280px;">Harap tunggu, sistem sedang memuat database sensor deteksi objek (ESP). Pastikan internet aktif.</p>
+    </div>
+</div>
+
+<script>
+    const video = document.getElementById('webcam');
+    const canvas = document.getElementById('espCanvas');
+    const ctx = canvas.getContext('2d');
+    const loadingLayer = document.getElementById('loadingLayer');
+    const fpsCounter = document.getElementById('fpsCounter');
+
+    let modelAI = null;
+    let lastTime = performance.now();
+    let frameCount = 0;
+
+    // Hidupkan Kamera Belakang HP (Anti-Layar Hitam)
+    async function aktifkanKamera() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { 
+                    facingMode: "environment",
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 }
+                },
+                audio: false
+            });
+            
+            video.srcObject = stream;
+            video.setAttribute('playsinline', true);
+            video.setAttribute('autoplay', true);
+            
+            return new Promise((resolve) => {
+                video.onloadeddata = () => { 
+                    video.play(); 
+                    resolve(video); 
+                };
+            });
+        } catch (err) {
+            alert("Sistem gagal mengakses kamera. Pastikan link kamu sudah HTTPS dan izin kamera diaktifkan!");
+            console.error(err);
+        }
+    }
+
+    async function initApp() {
+        await aktifkanKamera();
+        
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+
+        modelAI = await cocoSsd.load();
+        loadingLayer.style.display = 'none';
+        
+        pindaiDanGambarESP();
+    }
+
+    async function pindaiDanGambarESP() {
+        frameCount++;
+        let time = performance.now();
+        if (time >= lastTime + 1000) {
+            fpsCounter.innerText = `FPS: ${Math.round((frameCount * 1000) / (time - lastTime))}`;
+            frameCount = 0;
+            lastTime = time;
+        }
+
+        const prediksi = await modelAI.detect(video);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        prediksi.forEach(objek => {
+            const [x, y, width, height] = objek.bbox;
+            const namaBenda = objek.class.toUpperCase();
+            const akurasi = Math.round(objek.score * 100);
+
+            if (objek.score > 0.50) {
+                ctx.save();
+                
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = "#00ffcc";
+                ctx.strokeStyle = "#00ffcc";
+                ctx.lineWidth = 3;
+
+                ctx.strokeRect(x, y, width, height);
+
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = "rgba(0, 255, 204, 0.85)";
+                ctx.font = "bold 14px monospace";
+                const textWidth = ctx.measureText(`${namaBenda} [${akurasi}%]`).width;
+                ctx.fillRect(x, y - 22, textWidth + 10, 22);
+
+                ctx.fillStyle = "#000000";
+                ctx.fillText(`${namaBenda} [${akurasi}%]`, x + 5, y - 6);
+
+                ctx.restore();
+            }
+        });
+
+        requestAnimationFrame(pindaiDanGambarESP);
+    }
+
+    window.onload = () => {
+        initApp();
+    };
+</script>
+
+</body>
+</html>
